@@ -9,9 +9,11 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from collections import defaultdict
 from pathlib import Path
 
+from . import import_tags
 from .inventory import AUDIO
 
 if __package__ and '.' in __package__:
@@ -33,7 +35,8 @@ KEEP_PUNCT = {'?': '？', '*': '＊'}
 def probe(path):
     raw = subprocess.run(
         ['ffprobe', '-v', 'error', '-select_streams', 'a:0', '-show_entries',
-         'stream=codec_name,sample_rate,channels,bit_rate:format=duration:format_tags=title,artist,album',
+         'stream=codec_name,sample_rate,channels,bit_rate:stream_tags=title,artist,album:'
+         'format=duration:format_tags=title,artist,album',
          '-of', 'json', str(path)], capture_output=True, text=True, timeout=60, check=True).stdout
     info = json.loads(raw)
     if not info.get('streams'):
@@ -164,8 +167,9 @@ def plan(root, refresh=False):
     """核对 Inbox 每个文件，给出可入库的方案和问题清单。"""
     root = Path(root)
     inbox = root / 'Inbox'
-    if not inbox.is_dir():
-        raise ValueError('Inbox 不存在')
+    if not inbox.is_dir() or inbox.is_symlink():
+        raise ValueError('Inbox 必须为本地目录')
+    tag_config = import_tags.load_config(root)
     catalog = sorted(root.glob('QQ音乐歌单*.csv'))
     if len(catalog) != 1 or catalog[0].is_symlink():
         raise ValueError('根目录应有唯一一份 QQ音乐歌单*.csv')
@@ -231,6 +235,13 @@ def plan(root, refresh=False):
             problems.append({'文件': path.name,
                              '问题': f'{artist} - {name} 在清单里有 {len(hits)} 行不同版本，无法判断归属'})
             continue
+        tags = {}
+        if tag_config is not None:
+            try:
+                tags = import_tags.propose(path, tag_config)
+            except (OSError, ValueError) as exc:
+                problems.append({'文件': path.name, '问题': str(exc)})
+                continue
         version = version_hint(row['歌名'], row['专辑'])
         plans.append({'文件': path.name, '歌手': row['歌手'], '歌名': row['歌名'],
                       '专辑': row['专辑'], '版本线索': version,
@@ -238,7 +249,7 @@ def plan(root, refresh=False):
                       '编码': audio['编码'], '实测码率': audio['实测码率'],
                       '采样率': audio['采样率'], '时长秒': audio['时长秒'],
                       '清单行数': len(hits), '_row': row, '_audio': audio,
-                      '_ext': path.suffix.lower()})
+                      '_ext': path.suffix.lower(), **tags})
 
     # 曲序按同一专辑内的清单顺序排，并续接库里已有文件的最大编号，避免编号重复。
     order = defaultdict(list)
@@ -285,18 +296,46 @@ def write_plan(folder, plans, problems):
 def apply(root, plans, rows, catalog_path):
     """移动文件、回填清单、更新引用了这些路径的 M3U8。返回摘要。"""
     root = Path(root)
+    # 所有待写文件先在 Inbox 内单独验证，避免 Primuse 读到未打完标签的文件。
+    inbox = root / 'Inbox'
+    if inbox.is_symlink() or (root / 'Library').is_symlink():
+        raise ValueError('入库目录不能是符号链接')
     moved = {}
+    destinations = set()
     for plan in plans:
-        source = root / 'Inbox' / plan['文件']
+        source = inbox / plan['文件']
         target = root / plan['目标路径']
-        if target.exists():
+        if source.parent != inbox or source.is_symlink() or not source.is_file():
+            raise ValueError(f'入库来源无效：{source.name}')
+        if not target.resolve().is_relative_to((root / 'Library').resolve()):
+            raise ValueError('目标不在播放库内')
+        if target in destinations or os.path.lexists(target):
             raise ValueError(f'目标已存在，停止：{plan["目标路径"]}')
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(source), str(target))
+        destinations.add(target)
         lyric = source.with_suffix('.lrc')
-        if lyric.exists():
-            shutil.move(str(lyric), str(target.with_suffix('.lrc')))
-        moved[plan['歌曲链接']] = plan
+        if lyric.is_symlink() or (lyric.exists() and os.path.lexists(target.with_suffix('.lrc'))):
+            raise ValueError(f'歌词路径冲突：{lyric.name}')
+    with tempfile.TemporaryDirectory(dir=inbox, prefix='.tag-') as folder:
+        staged = {}
+        for item in plans:
+            if '标签操作' in item:
+                src = inbox / item['文件']
+                staged[src] = import_tags.stage(src, Path(folder), item)
+        for item in plans:
+            source = inbox / item['文件']
+            target = root / item['目标路径']
+            if source.is_symlink() or (source in staged and import_tags.digest(source) != item['源文件SHA256']):
+                raise ValueError(f'{source.name} 已变化，请重新核对')
+            if os.path.lexists(target):
+                raise ValueError(f'目标已存在，停止：{target.name}')
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if staged.get(source):
+                os.replace(staged[source], source)
+            shutil.move(str(source), str(target))
+            lyric = source.with_suffix('.lrc')
+            if lyric.exists():
+                shutil.move(str(lyric), str(target.with_suffix('.lrc')))
+            moved[item['歌曲链接']] = item
 
     # 回填清单：同一链接的所有行一起更新。
     fields = list(rows[0]) if rows else []
