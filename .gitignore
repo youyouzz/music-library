@@ -1,0 +1,43 @@
+# 默认忽略整个工作区，只开放下面列出的公开文件。
+/*
+!/.gitignore
+!/README.md
+!/requirements.txt
+!/docs/
+/docs/*
+!/docs/primuse.md
+!/docs/cli.md
+!/examples/
+/examples/*
+!/examples/catalog.csv
+!/tools/
+!/tests/
+/tools/**
+/tests/**
+!/tools/**/
+!/tests/**/
+!/tools/**/*.py
+!/tests/**/*.py
+
+# 私人数据始终留在本地。新增公开文件时请逐项放行。
+/Library/
+/Inbox/
+/Archive/
+/Playlists/
+/音源/
+/logs/
+/QQ音乐歌单*.csv
+/playlists.local.json
+/AGENTS.md
+/PLAN.md
+/执行清单.md
+
+# 编辑器、环境和本地凭据
+.DS_Store
+._*
+__pycache__/
+.venv/
+.env*
+.visuals/
+*.local.py
+*.log
