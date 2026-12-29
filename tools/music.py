@@ -1,4 +1,4 @@
-"""2-music 本地命令入口。scan 仅写入 logs/。"""
+"""music-library 本地命令入口。scan 仅写入 logs/。"""
 import argparse
 import csv
 import json

@@ -1,4 +1,4 @@
-# 2-music · 用 Primuse 搭建家庭音乐库
+# music-library · 用 Primuse 搭建家庭音乐库
 
 把音乐放在一台 Mac 或 NAS 上，在家用 iPhone 和 MacBook 直接播放，出门前只下载想听的歌。所有设备共用一份播放库，歌单和听歌记录可以通过 iCloud 同步。
 
@@ -19,7 +19,7 @@
 ## 文件怎么放
 
 ```text
-2-music/
+music-library/
 ├── Inbox/          待核对的本地文件
 ├── Library/        Primuse 扫描和 SMB 共享的唯一目录
 │   └── 示例乐队/第一张专辑/01 - 清晨.m4a
